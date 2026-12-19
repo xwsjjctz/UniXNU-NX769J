@@ -155,11 +155,13 @@ class MapSourceTest(unittest.TestCase):
         # Assert
         self.assertGreater(len(regions), 20)
         by_name = {region.name: region for region in regions}
-        self.assertIn('DXE Heap', by_name)
-        self.assertEqual(by_name['DXE Heap'].address, 0xB8000000)
+        self.assertIn('DXE_Heap', by_name)
+        self.assertIn('DXE_Heap', UEFI_REGIONS)
+        self.assertEqual(by_name['DXE_Heap'].address, 0xA8000000)
+        self.assertEqual(by_name['DXE_Heap'].end, 0xD7E00000)
         # The register regions are MMIO and so stay out of the DRAM audit.
         self.assertFalse(by_name['TLMM'].dram)
-        self.assertTrue(by_name['HYP'].dram)
+        self.assertTrue(by_name['gunyah_hyp'].dram)
 
     def test_boot_image_reservations_are_read_out_of_board_toml(self):
         # Arrange
