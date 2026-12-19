@@ -259,9 +259,25 @@ nx769j_touch_start(void)
 	}
 }
 
+// Bring-up chatter (heartbeat lines) is off unless nx769j-console=1, so the
+// console shows only the GPU ladder and real failures during normal use.
+static bool
+nx769j_console_verbose(void)
+{
+	static int verbose = -1;
+	if (verbose < 0) {
+		verbose = 0;
+		PE_parse_boot_argn("nx769j-console", &verbose, sizeof(verbose));
+	}
+	return verbose != 0;
+}
+
 void
 nx769j_touch_report(void)
 {
+	if (!nx769j_console_verbose()) {
+		return;
+	}
 	using namespace nx769j_touch;
 	for (unsigned i = 0; i < gCount; i++) {
 		printf("NX769J TOUCH %s\n", gLines[i]);

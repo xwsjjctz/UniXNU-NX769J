@@ -101,19 +101,24 @@ jobs:
           grep -E '^\s+(model|compatible) = ' nx769j.roundtrip.dts | head
           echo "-- CPUs --"
           grep -E 'compatible = "(arm,cortex|qcom,adreno)' nx769j.roundtrip.dts | sort | uniq -c
-          echo "-- cluster types --"
-          grep -c 'unixnu,cluster-type' nx769j.roundtrip.dts
+          echo "-- CPU affinity --"
+          grep 'device_type = "cpu"' nx769j.roundtrip.dts
           echo "-- memory --"
           grep -A2 'device_type = "memory"' nx769j.roundtrip.dts
           echo "-- enabled peripherals --"
-          grep -B6 'status = "okay"' nx769j.roundtrip.dts | grep -E '^\s+[a-z_]+:' | sort -u
+          grep -B3 'status = "okay"' nx769j.roundtrip.dts
 
       - name: Check the CPU topology
         run: |
           test "$(grep -c 'compatible = "arm,cortex-a520"' nx769j.roundtrip.dts)" = "2"
           test "$(grep -c 'compatible = "arm,cortex-a720"' nx769j.roundtrip.dts)" = "5"
           test "$(grep -c 'compatible = "arm,cortex-x4"' nx769j.roundtrip.dts)" = "1"
-          test "$(grep -c 'unixnu,cluster-type' nx769j.roundtrip.dts)" = "8"
+          # MAX_CPU_CLUSTERS=1 on this kernel. Cluster tags stop ml_parse_cpu_topology.
+          test "$(grep -c 'device_type = "cpu"' nx769j.roundtrip.dts)" = "8"
+          if grep -q 'unixnu,cluster-type' nx769j.roundtrip.dts; then
+            echo "::error::NX769J requires a flat CPU topology"
+            exit 1
+          fi
 
   resolve:
     name: Resolve the build tree

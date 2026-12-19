@@ -74,7 +74,15 @@ enum {
 static uint32_t nx769j_canvas_w, nx769j_canvas_h;
 #define HOUJI_LOGICAL_W nx769j_canvas_w
 #define HOUJI_LOGICAL_H nx769j_canvas_h
+
+/* NX769J: the houji display code logs on every sample, window and copy. Keep the
+ * text in the source for bring-up, but only print it when the loader asked for it
+ * (nx769j_log=1). Without the gate the log hides the panic screen and costs a
+ * surprising amount of time in the copy workloop. */
+static bool nx769j_log_enabled = false;
+#define NX_ILOG(...) do { if (nx769j_log_enabled) { IOLog(__VA_ARGS__); } } while (0)
 static uint64_t houji_fb_copy_bytes, houji_fb_present_ticks, houji_fb_max_present_ticks;
+static uint64_t houji_fb_scale_ticks;
 static uint64_t houji_fb_missed_timer_ticks;
 static uint64_t houji_fb_callbacks,houji_fb_due_ticks;
 static uint64_t houji_fb_copy_wakes,houji_fb_copy_worker_ticks,houji_fb_copy_worker_max_ticks;
@@ -126,24 +134,24 @@ static void houjiObserveColours(uint32_t frame,uint32_t layer,SweetSurface*s,uin
   houjiSaveColour(houji_fb_colour_peaks[layer],n,values);
 }
 static void houjiReportColours(void){
- IOLog("HOUJI COLOUR LIFETIME: surfaces=%llu sampled-points=%llu purple-candidates=%llu alpha-zero=%llu; aggregate only, intentional colours included\n",__atomic_load_n(&houji_fb_colour_frames,__ATOMIC_RELAXED),__atomic_load_n(&houji_fb_colour_frames,__ATOMIC_RELAXED)*64,__atomic_load_n(&houji_fb_colour_purple,__ATOMIC_RELAXED),__atomic_load_n(&houji_fb_colour_zero_alpha,__ATOMIC_RELAXED));
+ NX_ILOG("HOUJI COLOUR LIFETIME: surfaces=%llu sampled-points=%llu purple-candidates=%llu alpha-zero=%llu; aggregate only, intentional colours included\n",__atomic_load_n(&houji_fb_colour_frames,__ATOMIC_RELAXED),__atomic_load_n(&houji_fb_colour_frames,__ATOMIC_RELAXED)*64,__atomic_load_n(&houji_fb_colour_purple,__ATOMIC_RELAXED),__atomic_load_n(&houji_fb_colour_zero_alpha,__ATOMIC_RELAXED));
  for(auto &slot:houji_fb_colour_peaks){
   uint32_t n=__atomic_load_n(&slot.sequence,__ATOMIC_ACQUIRE),v[12];if(!n)continue;
   for(unsigned i=0;i<12;i++)v[i]=__atomic_load_n(&slot.values[i],__ATOMIC_RELAXED);
   if(n!=__atomic_load_n(&slot.sequence,__ATOMIC_ACQUIRE))continue;
-  IOLog("HOUJI COLOUR PEAK: n=%u frame=%u layer=%u fmt=%x rect=%ux%u dst=%u,%u samples=%u opaque-black=%u transparent-black=%u purple-candidates=%u alpha-zero=%u; retained across scene changes\n",n,v[0],v[1],v[2],v[3],v[4],v[5],v[6],v[7],v[8],v[9],v[10],v[11]);
+  NX_ILOG("HOUJI COLOUR PEAK: n=%u frame=%u layer=%u fmt=%x rect=%ux%u dst=%u,%u samples=%u opaque-black=%u transparent-black=%u purple-candidates=%u alpha-zero=%u; retained across scene changes\n",n,v[0],v[1],v[2],v[3],v[4],v[5],v[6],v[7],v[8],v[9],v[10],v[11]);
  }
  for(auto &slot:houji_fb_colours){
   uint32_t n=__atomic_load_n(&slot.sequence,__ATOMIC_ACQUIRE),v[12];if(!n)continue;
   for(unsigned i=0;i<12;i++)v[i]=__atomic_load_n(&slot.values[i],__ATOMIC_RELAXED);
   if(n!=__atomic_load_n(&slot.sequence,__ATOMIC_ACQUIRE))continue;
-  IOLog("HOUJI COLOUR SOURCE: n=%u frame=%u layer=%u fmt=%x rect=%ux%u dst=%u,%u samples=%u opaque-black=%u transparent-black=%u purple-candidates=%u alpha-zero=%u; completed source samples, packed-word counts only\n",n,v[0],v[1],v[2],v[3],v[4],v[5],v[6],v[7],v[8],v[9],v[10],v[11]);
+  NX_ILOG("HOUJI COLOUR SOURCE: n=%u frame=%u layer=%u fmt=%x rect=%ux%u dst=%u,%u samples=%u opaque-black=%u transparent-black=%u purple-candidates=%u alpha-zero=%u; completed source samples, packed-word counts only\n",n,v[0],v[1],v[2],v[3],v[4],v[5],v[6],v[7],v[8],v[9],v[10],v[11]);
  }
  uint64_t now=mach_absolute_time(),elapsedNs=0,gapNs=0,workerNs=0;
  absolutetime_to_nanoseconds(now-houji_fb_started_at,&elapsedNs);
  absolutetime_to_nanoseconds(__atomic_load_n(&houji_fb_max_notify_gap,__ATOMIC_RELAXED),&gapNs);
  absolutetime_to_nanoseconds(__atomic_load_n(&houji_fb_copy_worker_max_ticks,__ATOMIC_RELAXED),&workerNs);
- IOLog("HOUJI DISPLAY FINAL: configured-hz=%u callbacks=%llu elapsed-ms=%llu max-notify-gap-us=%llu copy-wakes=%llu max-worker-us=%llu missed=%llu; notification delivery, not measured panel frames\n",houji_fb_config_hz,__atomic_load_n(&houji_fb_callbacks,__ATOMIC_RELAXED),elapsedNs/1000000,gapNs/1000,__atomic_load_n(&houji_fb_copy_wakes,__ATOMIC_RELAXED),workerNs/1000,__atomic_load_n(&houji_fb_missed_timer_ticks,__ATOMIC_RELAXED));
+ NX_ILOG("HOUJI DISPLAY FINAL: configured-hz=%u callbacks=%llu elapsed-ms=%llu max-notify-gap-us=%llu copy-wakes=%llu max-worker-us=%llu missed=%llu; notification delivery, not measured panel frames\n",houji_fb_config_hz,__atomic_load_n(&houji_fb_callbacks,__ATOMIC_RELAXED),elapsedNs/1000000,gapNs/1000,__atomic_load_n(&houji_fb_copy_wakes,__ATOMIC_RELAXED),workerNs/1000,__atomic_load_n(&houji_fb_missed_timer_ticks,__ATOMIC_RELAXED));
 }
 static void houjiObserveRect(uint32_t frame,uint32_t layer,uint32_t id,uint32_t width,uint32_t height,uint32_t format,const uint8_t *a,const uint8_t *b) {
  uint32_t v[15]={frame,layer,id,width,height,format};memcpy(&v[6],a,16);memcpy(&v[10],b,16);
@@ -160,7 +168,7 @@ static void houjiReportRects(void) {
   auto &s=houji_fb_rects[slot];uint32_t n=__atomic_load_n(&s.sequence,__ATOMIC_ACQUIRE),v[15];if(!n)continue;
   for(unsigned i=0;i<15;i++)v[i]=__atomic_load_n(&s.values[i],__ATOMIC_RELAXED);
   if(n!=__atomic_load_n(&s.sequence,__ATOMIC_ACQUIRE))continue;
-  IOLog("HOUJI DISPLAY RECT: n=%u frame=%u layer=%u surface=%u %ux%u fmt=%x src=%d,%d,%u,%u dst=%d,%d,%u,%u flags=%u; observed record only\n",n,v[0],v[1],v[2],v[3],v[4],v[5],int32_t(v[6]),int32_t(v[7]),v[8],v[9],int32_t(v[10]),int32_t(v[11]),v[12],v[13],v[14]);
+  NX_ILOG("HOUJI DISPLAY RECT: n=%u frame=%u layer=%u surface=%u %ux%u fmt=%x src=%d,%d,%u,%u dst=%d,%d,%u,%u flags=%u; observed record only\n",n,v[0],v[1],v[2],v[3],v[4],v[5],int32_t(v[6]),int32_t(v[7]),v[8],v[9],int32_t(v[10]),int32_t(v[11]),v[12],v[13],v[14]);
  }
 }
 
@@ -217,6 +225,14 @@ public:
 	uint64_t      fPhys;
 	uint32_t      fWidth, fHeight, fRowBytes;
 	int32_t       fOffX, fOffY;
+	/* nx769j_canvas=fill: layers compose into fCompose at the logical canvas
+	 * size, then one nearest-neighbour pass expands it to the panel. */
+	bool          fFillMode;
+	uint32_t     *fCompose = NULL;
+	uint32_t      fComposeRowBytes;
+	uint32_t      fComposeRows;       /* max(canvas rows, panel rows): layer rects are panel-space */
+	uint16_t     *fColMap = NULL;
+	uint16_t     *fRowMap = NULL;
 	uintptr_t     fPixels;          /* kernel mapping of the panel memory */
 	IOMemoryMap  *fMap;
 	SweetSurface *fSurface;         /* the panel memory as an IOSurface */
@@ -230,6 +246,8 @@ public:
 	uint32_t      fFlushTicks;    /* vsync ticks between panel copies */
 	SweetSurface *fScanout;
 
+	void releaseCanvas();
+	void free() APPLE_KEXT_OVERRIDE;
 	bool start(IOService *provider) APPLE_KEXT_OVERRIDE;
 	void addClient(IOMobileFramebufferUserClient *client);
 	void removeClient(IOMobileFramebufferUserClient *client);
@@ -263,6 +281,24 @@ public:
 
 OSDefineMetaClassAndStructors(IOMobileFramebufferUserClient, IOUserClient);
 
+void
+AppleCLCD::releaseCanvas()
+{
+	if (fCompose) IOFree(fCompose, (vm_size_t)fComposeRowBytes * fComposeRows);
+	if (fColMap) IOFree(fColMap, (vm_size_t)fWidth * sizeof(uint16_t));
+	if (fRowMap) IOFree(fRowMap, (vm_size_t)fHeight * sizeof(uint16_t));
+	fCompose = NULL;
+	fColMap = fRowMap = NULL;
+	fFillMode = false;
+}
+
+void
+AppleCLCD::free()
+{
+	releaseCanvas();
+	IOMobileFramebuffer::free();
+}
+
 bool
 AppleCLCD::start(IOService *provider)
 {
@@ -289,6 +325,9 @@ AppleCLCD::start(IOService *provider)
 	 * centred on the panel: 4 columns are cropped on the left and right, 22
 	 * rows stay black above and below. nx769j_canvas=native keeps the panel size.
 	 */
+	unsigned nxLogArg = 0;
+	PE_parse_boot_argn("nx769j_log", &nxLogArg, sizeof(nxLogArg));
+	nx769j_log_enabled = nxLogArg != 0;
 	char canvasMode[16] = "";
 	if (PE_parse_boot_argn("nx769j_canvas", canvasMode, sizeof(canvasMode)) && !strcmp(canvasMode, "native")) {
 		nx769j_canvas_w = fWidth;
@@ -297,6 +336,7 @@ AppleCLCD::start(IOService *provider)
 		nx769j_canvas_w = 1125;
 		nx769j_canvas_h = 2436;
 	}
+	fFillMode = !strcmp(canvasMode, "fill") && fWidth > 0 && fHeight > 0;
 	/* IOMobileFramebuffer.framework reads the canvas size from the nub; the ADT generator does not carry it, so publish it here. */
 	{
 		uint32_t canvas[2] = { nx769j_canvas_w, nx769j_canvas_h };
@@ -310,13 +350,46 @@ AppleCLCD::start(IOService *provider)
 		OSSafeReleaseNULL(ch);
 	}
 	if (fPhys == 0 || fWidth == 0 || fHeight == 0 || fRowBytes < fWidth * 4) {
-		IOLog("SWEET FB: no boot framebuffer\n");
+		NX_ILOG("SWEET FB: no boot framebuffer\n");
 		return false;
 	}
 	/* Native pixel canvas; owned render target is separate from scanout. */
 	/* Panel x = canvas x - fOffX, so a positive offset crops and a negative one adds a border. */
-	fOffX = ((int32_t)nx769j_canvas_w - (int32_t)fWidth) / 2;
-	fOffY = ((int32_t)nx769j_canvas_h - (int32_t)fHeight) / 2;
+	/* Only centre when the canvas is smaller than the panel. In fill mode the
+	 * layer rectangles already are panel coordinates (IOMobileFramebuffer scaled
+	 * the logical canvas onto the panel first), so a positive offset here moves
+	 * the composite up and left and leaves the right and bottom edges unpainted. */
+	fOffX = fFillMode ? 0 : ((int32_t)nx769j_canvas_w - (int32_t)fWidth) / 2;
+	fOffY = fFillMode ? 0 : ((int32_t)nx769j_canvas_h - (int32_t)fHeight) / 2;
+	if (fFillMode) {
+		/* Keep the maps off the kernel object and clear uncovered edge pixels. */
+		fComposeRowBytes = nx769j_canvas_w * 4;
+		fComposeRows = nx769j_canvas_h > fHeight ? nx769j_canvas_h : fHeight;
+		fCompose = (uint32_t *)IOMalloc((vm_size_t)fComposeRowBytes * fComposeRows);
+		/* IOMalloc does not clear. The panel's first rows sample compose row 0,
+		 * so an uncovered canvas edge showed as a bright line at the top. */
+		if (fCompose != NULL) {
+			bzero(fCompose, (size_t)fComposeRowBytes * fComposeRows);
+		}
+		fColMap = (uint16_t *)IOMalloc((vm_size_t)fWidth * sizeof(uint16_t));
+		fRowMap = (uint16_t *)IOMalloc((vm_size_t)fHeight * sizeof(uint16_t));
+		if (fCompose == NULL || fColMap == NULL || fRowMap == NULL) {
+			IOLog("NX769J FB: no compose buffer for fill mode, centring instead\n");
+			releaseCanvas();
+			fOffX = ((int32_t)nx769j_canvas_w - (int32_t)fWidth) / 2;
+			fOffY = ((int32_t)nx769j_canvas_h - (int32_t)fHeight) / 2;
+		} else {
+			/* Map the whole canvas onto the whole panel: iOS renders all
+			 * nx769j_canvas_w x nx769j_canvas_h pixels, so cropping here would
+			 * cut the right edge and the bottom strip that it did draw. */
+			for (uint32_t x = 0; x < fWidth; x++) {
+				fColMap[x] = (uint16_t)((uint64_t)x * nx769j_canvas_w / fWidth);
+			}
+			for (uint32_t y = 0; y < fHeight; y++) {
+				fRowMap[y] = (uint16_t)((uint64_t)y * nx769j_canvas_h / fHeight);
+			}
+		}
+	}
 	fLock = IOLockAlloc();
 	fClients = OSArray::withCapacity(4);
 	fScanout = sweet_surface_create_physical(fPhys, fWidth, fHeight, fRowBytes, SWEET_FB_FORMAT_BGRA);
@@ -329,9 +402,14 @@ AppleCLCD::start(IOService *provider)
 		OSSafeReleaseNULL(fWorkLoop);
 		return false;
 	}
+	/* NX769J: the scanout buffer still holds whatever the bootloader and the
+	 * console left in it. Clear it once before the first frame so stale pixels
+	 * cannot show through a row no layer covers. */
+	bzero((void *)fPixels, (size_t)fRowBytes * fHeight);
+
 	fVsync = IOTimerEventSource::timerEventSource(this, &AppleCLCD::vsyncFired);
 	if (fVsync == NULL || fWorkLoop->addEventSource(fVsync) != kIOReturnSuccess) {
-		IOLog("SWEET FB: no vsync timer\n");
+		NX_ILOG("SWEET FB: no vsync timer\n");
 		return false;
 	}
 	/* The notification timer must never wait for the GPU issuer mutex or the
@@ -340,7 +418,7 @@ AppleCLCD::start(IOService *provider)
 	fCopyWorkLoop = IOWorkLoop::workLoop();
 	fCopyEvent = IOInterruptEventSource::interruptEventSource(this, &AppleCLCD::copyFired);
 	if (!fCopyWorkLoop || !fCopyEvent || fCopyWorkLoop->addEventSource(fCopyEvent) != kIOReturnSuccess) {
-		IOLog("HOUJI FB: asynchronous copy event setup failed\n");
+		NX_ILOG("HOUJI FB: asynchronous copy event setup failed\n");
 		return false;
 	}
 	fCopyEvent->enable();
@@ -398,10 +476,10 @@ AppleCLCD::start(IOService *provider)
 	OSSafeReleaseNULL(horizontal);OSSafeReleaseNULL(vertical);OSSafeReleaseNULL(timing);OSSafeReleaseNULL(refresh);OSSafeReleaseNULL(timings);
 	if(!modeOK)return false;
 	registerService();
-	IOLog("SWEET FB: AppleCLCD %ux%u stride %u at 0x%llx, default surface %u\n",
+	NX_ILOG("SWEET FB: AppleCLCD %ux%u stride %u at 0x%llx, default surface %u\n",
 	    fWidth, fHeight, fRowBytes, fPhys, fSurface->id);
-	IOLog("NX769J FB: %ux%u canvas on the %ux%u panel, offset %d,%d\n", nx769j_canvas_w, nx769j_canvas_h, fWidth, fHeight, fOffX, fOffY);
-	IOLog("HOUJI FB: notification timer=%u Hz, asynchronous queued copy; inherited panel timing is not measured\n",notifyHz);
+	NX_ILOG("NX769J FB: %ux%u canvas on the %ux%u panel, offset %d,%d\n", nx769j_canvas_w, nx769j_canvas_h, fWidth, fHeight, fOffX, fOffY);
+	NX_ILOG("HOUJI FB: notification timer=%u Hz, asynchronous queued copy; inherited panel timing is not measured\n",notifyHz);
 	return true;
 }
 
@@ -513,7 +591,7 @@ extern "C" void houji_framebuffer_history_report(void) {
   if(__atomic_load_n(&s.sequence,__ATOMIC_ACQUIRE)!=n)continue;
   for(unsigned i=0;i<7;i++)v[i]=__atomic_load_n(&s.values[i],__ATOMIC_RELAXED);
   if(__atomic_load_n(&s.sequence,__ATOMIC_ACQUIRE)!=n)continue;
-  IOLog("HOUJI DISPLAY HISTORY: sample=%u up-ms=%llu window-ms=%llu swaps=%llu presents=%llu copy-us=%llu max-us=%llu missed=%llu; CPU copy windows, not panel FPS\n",n,v[0],v[1],v[2],v[3],v[4],v[5],v[6]);
+  NX_ILOG("HOUJI DISPLAY HISTORY: sample=%u up-ms=%llu window-ms=%llu swaps=%llu presents=%llu copy-us=%llu max-us=%llu missed=%llu; CPU copy windows, not panel FPS\n",n,v[0],v[1],v[2],v[3],v[4],v[5],v[6]);
  }
 }
 extern "C" void houji_framebuffer_counts(uint64_t *swaps, uint64_t *presents)
@@ -543,22 +621,22 @@ extern "C" void houji_framebuffer_report(void)
 	 for(unsigned i=0;i<7;i++)__atomic_store_n(&slot.values[i],v[i],__ATOMIC_RELAXED);
 	 __atomic_store_n(&slot.sequence,n,__ATOMIC_RELEASE);
 	}
-	IOLog("HOUJI DISPLAY CONFIG: arg-found=%u hz=%u copy-every=%u cmdline-bytes=%llu callbacks=%llu due=%llu; configured timer, not panel vblank\n",houji_fb_hz_arg_found,houji_fb_config_hz,houji_fb_flush_every,(uint64_t)houji_fb_command_line_bytes,__atomic_load_n(&houji_fb_callbacks,__ATOMIC_RELAXED),__atomic_load_n(&houji_fb_due_ticks,__ATOMIC_RELAXED));
+	NX_ILOG("HOUJI DISPLAY CONFIG: arg-found=%u hz=%u copy-every=%u cmdline-bytes=%llu callbacks=%llu due=%llu; configured timer, not panel vblank\n",houji_fb_hz_arg_found,houji_fb_config_hz,houji_fb_flush_every,(uint64_t)houji_fb_command_line_bytes,__atomic_load_n(&houji_fb_callbacks,__ATOMIC_RELAXED),__atomic_load_n(&houji_fb_due_ticks,__ATOMIC_RELAXED));
 	uint64_t workerNs=0,workerMaxNs=0;
 	absolutetime_to_nanoseconds(__atomic_load_n(&houji_fb_copy_worker_ticks,__ATOMIC_RELAXED),&workerNs);
 	absolutetime_to_nanoseconds(__atomic_load_n(&houji_fb_copy_worker_max_ticks,__ATOMIC_RELAXED),&workerMaxNs);
-	IOLog("HOUJI DISPLAY ASYNC: copy-wakes=%llu worker-us=%llu max-worker-us=%llu; GPU gate and copy waits excluded from notification timer\n",__atomic_load_n(&houji_fb_copy_wakes,__ATOMIC_RELAXED),workerNs/1000,workerMaxNs/1000);
-	IOLog("HOUJI DISPLAY PERF: window-ms=%llu swaps=%llu presents=%llu present-fps-milli=%llu bytes=%llu avg-present-us=%llu max-present-us=%llu missed-timer-ticks=%llu; CPU-copy, not GPU or measured panel refresh\n",
+	NX_ILOG("HOUJI DISPLAY ASYNC: copy-wakes=%llu worker-us=%llu max-worker-us=%llu; GPU gate and copy waits excluded from notification timer\n",__atomic_load_n(&houji_fb_copy_wakes,__ATOMIC_RELAXED),workerNs/1000,workerMaxNs/1000);
+	NX_ILOG("HOUJI DISPLAY PERF: window-ms=%llu swaps=%llu presents=%llu present-fps-milli=%llu bytes=%llu avg-present-us=%llu max-present-us=%llu missed-timer-ticks=%llu; CPU-copy, not GPU or measured panel refresh\n",
 	    windowNs / NSEC_PER_MSEC, swaps - previousSwaps, delta,
 	    windowNs ? delta * 1000000000000ULL / windowNs : 0,
 	    bytes - previousBytes, delta ? presentNs / NSEC_PER_USEC / delta : 0,
 	    maximumNs / NSEC_PER_USEC,
 	    __atomic_load_n(&houji_fb_missed_timer_ticks, __ATOMIC_RELAXED));
 	uint64_t cacheNs=0;absolutetime_to_nanoseconds(__atomic_load_n(&houji_fb_cache_ticks,__ATOMIC_RELAXED),&cacheNs);
-	IOLog("HOUJI DISPLAY SYNC: deferred=%llu cache-bytes=%llu cache-us=%llu cache-denied=%llu; completed-GPU surface reads\n",__atomic_load_n(&houji_fb_sync_deferred,__ATOMIC_RELAXED),__atomic_load_n(&houji_fb_cache_bytes,__ATOMIC_RELAXED),cacheNs/1000,__atomic_load_n(&houji_fb_cache_denied,__ATOMIC_RELAXED));
+	NX_ILOG("HOUJI DISPLAY SYNC: deferred=%llu cache-bytes=%llu cache-us=%llu cache-denied=%llu; completed-GPU surface reads\n",__atomic_load_n(&houji_fb_sync_deferred,__ATOMIC_RELAXED),__atomic_load_n(&houji_fb_cache_bytes,__ATOMIC_RELAXED),cacheNs/1000,__atomic_load_n(&houji_fb_cache_denied,__ATOMIC_RELAXED));
 	houji_surface_use_report();
 	houjiReportRects();
-	IOLog("HOUJI FRAME LIFE: retired=%llu waits=%llu blocked=%llu wait-timeout=%llu queue-full=%llu peak=%llu wait-id=%llu wait-mode=%llu wait-ns=%llu; real CPU copy/store completion, not panel vblank\n",__atomic_load_n(&houji_fb_retired,__ATOMIC_RELAXED),__atomic_load_n(&houji_fb_waits,__ATOMIC_RELAXED),__atomic_load_n(&houji_fb_wait_blocked,__ATOMIC_RELAXED),__atomic_load_n(&houji_fb_wait_timeout,__ATOMIC_RELAXED),__atomic_load_n(&houji_fb_queue_full,__ATOMIC_RELAXED),__atomic_load_n(&houji_fb_queue_peak,__ATOMIC_RELAXED),__atomic_load_n(&houji_fb_last_wait_id,__ATOMIC_RELAXED),__atomic_load_n(&houji_fb_last_wait_mode,__ATOMIC_RELAXED),__atomic_load_n(&houji_fb_last_wait_ns,__ATOMIC_RELAXED));
+	NX_ILOG("HOUJI FRAME LIFE: retired=%llu waits=%llu blocked=%llu wait-timeout=%llu queue-full=%llu peak=%llu wait-id=%llu wait-mode=%llu wait-ns=%llu; real CPU copy/store completion, not panel vblank\n",__atomic_load_n(&houji_fb_retired,__ATOMIC_RELAXED),__atomic_load_n(&houji_fb_waits,__ATOMIC_RELAXED),__atomic_load_n(&houji_fb_wait_blocked,__ATOMIC_RELAXED),__atomic_load_n(&houji_fb_wait_timeout,__ATOMIC_RELAXED),__atomic_load_n(&houji_fb_queue_full,__ATOMIC_RELAXED),__atomic_load_n(&houji_fb_queue_peak,__ATOMIC_RELAXED),__atomic_load_n(&houji_fb_last_wait_id,__ATOMIC_RELAXED),__atomic_load_n(&houji_fb_last_wait_mode,__ATOMIC_RELAXED),__atomic_load_n(&houji_fb_last_wait_ns,__ATOMIC_RELAXED));
 	previousTime = now; previousPresents = presents; previousSwaps = swaps;
 	previousTicks = ticks; previousBytes = bytes;
 }
@@ -626,6 +704,8 @@ AppleCLCD::present(const HoujiDisplayFrame &frame)
  if(token<0){__atomic_fetch_add(&houji_fb_sync_deferred,1ull,__ATOMIC_RELAXED);return false;}
  struct UnlockGpu {int token;~UnlockGpu(){if(token>0)native_adreno_present_end();}} unlock{token};
 	uint32_t mask = get32(rec, 0x104);
+	uint32_t *dstPixels = fFillMode ? fCompose : (uint32_t *)fPixels;
+	uint32_t dstRowBytes = fFillMode ? fComposeRowBytes : fRowBytes;
 	__atomic_add_fetch(&houji_fb_present_count, 1, __ATOMIC_RELAXED);
 	uint64_t started = mach_absolute_time(), copied = 0;
 
@@ -634,7 +714,7 @@ AppleCLCD::present(const HoujiDisplayFrame &frame)
 		int quiet = 0;
 		fConsolePaused = true;
 		if (PE_parse_boot_argn("sweetfb_noconsole", &quiet, sizeof(quiet)) && quiet != 0) {
-			IOLog("HOUJI FB: first present; muting panel text only\n");
+			NX_ILOG("HOUJI FB: first present; muting panel text only\n");
 			houji_console_muted = 1;
 			bzero((void *)fPixels, (size_t)fRowBytes * fHeight);
 		}
@@ -656,7 +736,7 @@ AppleCLCD::present(const HoujiDisplayFrame &frame)
 		if(s)s->retain();
 		if (sweet_fb_swaps_logged < 16) {
 			sweet_fb_swaps_logged++;
-			IOLog("SWEET FB: swap %u layer %u surface %u %ux%u fmt 0x%x bpr %u a %d,%d %ux%u b %d,%d %dx%d\n",
+			NX_ILOG("SWEET FB: swap %u layer %u surface %u %ux%u fmt 0x%x bpr %u a %d,%d %ux%u b %d,%d %dx%d\n",
 			    get32(rec, 0x50), layer, id, s ? s->width : 0, s ? s->height : 0,
 			    s ? s->pixelFormat : 0, s ? s->bytesPerRow : 0, sx, sy, get32(a, 8),
 			    get32(a, 12), dx, dy, w, h);
@@ -689,8 +769,10 @@ AppleCLCD::present(const HoujiDisplayFrame &frame)
 		if (h > HOUJI_LOGICAL_H - dy) {
 			h = HOUJI_LOGICAL_H - dy;
 		}
-		dx -= fOffX;
-		dy -= fOffY;
+		if (!fFillMode) {
+			dx -= fOffX;
+			dy -= fOffY;
+		}
 		if (dx < 0) { sx -= dx; w += dx; dx = 0; }
 		if (dy < 0) { sy -= dy; h += dy; dy = 0; }
 		if (w > (int32_t)s->width - sx) {
@@ -699,11 +781,17 @@ AppleCLCD::present(const HoujiDisplayFrame &frame)
 		if (h > (int32_t)s->height - sy) {
 			h = (int32_t)s->height - sy;
 		}
-		if (w > (int32_t)fWidth - dx) {
-			w = (int32_t)fWidth - dx;
-		}
-		if (h > (int32_t)fHeight - dy) {
-			h = (int32_t)fHeight - dy;
+		/* Clip to the destination: the panel when copying straight to scanout,
+		 * the compose canvas when fill mode is composing at logical size. */
+		{
+			int32_t clipW = fFillMode ? (int32_t)nx769j_canvas_w : (int32_t)fWidth;
+			int32_t clipH = fFillMode ? (int32_t)fComposeRows : (int32_t)fHeight;
+			if (w > clipW - dx) {
+				w = clipW - dx;
+			}
+			if (h > clipH - dy) {
+				h = clipH - dy;
+			}
 		}
 		uint64_t last = (uint64_t)s->offset + (uint64_t)(sy + h - 1) * s->bytesPerRow +
 		    (uint64_t)(sx + w) * 4;
@@ -715,11 +803,24 @@ AppleCLCD::present(const HoujiDisplayFrame &frame)
 			if(fGpuCache && token>0 && !houjiFramebufferAcquire(s,src,sx,sy,w,h,fCacheLine)){s->release();return false;}
 			if(token>0)houjiObserveColours(frame.id,layer,s,src,sx,sy,w,h,dx,dy);
 			copied += (uint64_t)w * h * 4;
-			for(int32_t y=0;y<h;y++)
-			 memcpy((void *)(fPixels+(uint64_t)(dy+y)*fRowBytes+(uint64_t)dx*4),
+			for(int32_t y=0;y<h;y++) {
+			 if(fFillMode&&(uint32_t)(dy+y)>=fComposeRows)break;   /* panel is taller than the canvas */
+			 memcpy((void *)(dstPixels+(uint64_t)(dy+y)*(dstRowBytes/4)+(uint64_t)dx),
 			  (const void *)(src+s->offset+(uint64_t)(sy+y)*s->bytesPerRow+(uint64_t)sx*4),(size_t)w*4);
+			}
 		}
 		s->release();
+	}
+	if (fFillMode && fCompose != NULL) {
+		uint64_t scaled = mach_absolute_time();
+		for (uint32_t y = 0; y < fHeight; y++) {
+			const uint32_t *srow = fCompose + (uint64_t)fRowMap[y] * nx769j_canvas_w;
+			uint32_t *drow = (uint32_t *)(fPixels + (uint64_t)y * fRowBytes);
+			for (uint32_t x = 0; x < fWidth; x++) {
+				drow[x] = srow[fColMap[x]];
+			}
+		}
+		__atomic_add_fetch(&houji_fb_scale_ticks, mach_absolute_time() - scaled, __ATOMIC_RELAXED);
 	}
 	uint64_t elapsed = mach_absolute_time() - started;
 	__atomic_add_fetch(&houji_fb_copy_bytes, copied, __ATOMIC_RELAXED);
@@ -859,7 +960,7 @@ IOMobileFramebufferUserClient::externalMethod(uint32_t selector, IOExternalMetho
 			IOLockUnlock(fFB->fLock);
 			char name[32];
 			proc_selfname(name, sizeof(name));
-			IOLog("SWEET FB: %s notifications type %u %s\n", name, type,
+			NX_ILOG("SWEET FB: %s notifications type %u %s\n", name, type,
 			    args->scalarInput[0] ? "on" : "off");
 		}
 		break;
@@ -886,7 +987,7 @@ IOMobileFramebufferUserClient::externalMethod(uint32_t selector, IOExternalMetho
 		}
 		char name[32];
 		proc_selfname(name, sizeof(name));
-		IOLog("SWEET FB: %s sel %u in %u/%u out %u/%u -> 0x%x\n", name, selector,
+		NX_ILOG("SWEET FB: %s sel %u in %u/%u out %u/%u -> 0x%x\n", name, selector,
 		    args->scalarInputCount, args->structureInputSize,
 		    args->scalarOutputCount, args->structureOutputSize, ret);
 	}

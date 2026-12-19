@@ -25,6 +25,8 @@ firmware and partition policy. Shared code lives in
 
 ## Status
 
+See [A750 ring diagnostics and macOS prerequisites](docs/NX769J-GPU.md) for the Orange381 integration, host tests and outstanding hardware checks.
+
 iOS 16.5 boots on the device to the lock screen and the home screen. All eight
 CPUs run with a load-following frequency governor, the Goodix touch screen
 drives the UI, and the Adreno 750 GMU, GX and command processor start in the

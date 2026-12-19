@@ -218,9 +218,25 @@ nx769j_dvfs_touch(void)
 	gTouchAt = mach_absolute_time();
 }
 
+// Bring-up chatter (heartbeat lines) is off unless nx769j-console=1, so the
+// console shows only the GPU ladder and real failures during normal use.
+static bool
+nx769j_console_verbose(void)
+{
+	static int verbose = -1;
+	if (verbose < 0) {
+		verbose = 0;
+		PE_parse_boot_argn("nx769j-console", &verbose, sizeof(verbose));
+	}
+	return verbose != 0;
+}
+
 void
 nx769j_dvfs_report(void)
 {
+	if (!nx769j_console_verbose()) {
+		return;
+	}
 	for (unsigned id = 0; id < kDomains; id++) {
 		const Domain &d = gDomain[id];
 		if (!d.regs) {

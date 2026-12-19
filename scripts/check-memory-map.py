@@ -42,7 +42,7 @@ import fdt  # noqa: E402  the scripts directory is not a package
 # inside the DRAM window has to be explained by a reservation.
 UEFI_REGIONS = (
     'FD Reserved', 'UEFI FD', 'UEFI FD Reserved', 'Info Blk', 'MMU PageTables',
-    'Log Buffer', 'UEFI Stack', 'SEC Heap', 'Sched Heap', 'FV Region',
+    'CPU Vectors', 'Log Buffer', 'UEFI Stack', 'SEC Heap', 'Sched Heap', 'FV Region',
     'UEFI RESV', 'Kernel', 'DXE Heap',
 )
 
@@ -54,7 +54,10 @@ DESCRIPTOR = re.compile(
     r'\{\s*"(?P<name>[^"]+)"\s*,\s*(?P<address>0x[0-9A-Fa-f]+|\d+)\s*,'
     r'\s*(?P<length>0x[0-9A-Fa-f]+|\d+)\s*,\s*(?P<hob>\w+)\s*,\s*(?P<resource>\w+)\s*,')
 
+# The current Mu table uses numeric EFI resource types and underscore labels.
+UEFI_REGIONS += tuple(name.replace(' ', '_') for name in UEFI_REGIONS)
 MMIO = 'MMAP_IO'
+
 class Region:
     __slots__ = ('name', 'address', 'length', 'source', 'resource')
 
@@ -73,7 +76,7 @@ class Region:
     @property
     def dram(self) -> bool:
         """True when this is a DDR descriptor rather than a register region."""
-        return self.resource != MMIO
+        return self.resource not in (MMIO, '1', 'EFI_RESOURCE_MEMORY_MAPPED_IO')
 
     def covers(self, other: 'Region') -> bool:
         return self.address <= other.address and other.end <= self.end

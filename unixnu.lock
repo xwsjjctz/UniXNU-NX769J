@@ -19,7 +19,7 @@ commit = "cf3b42979a9c44219e7bb149543e6fc3388b58ed"
 commit = "e45fbe30a7879e0b16e26dddb78538f1b00e0bff"
 
 [source."ShengUfs"]
-commit = "e2b32cc429e8cf1501161c1d8c517f8994ceb9b2"
+commit = "31f953f472bc6c06a0483585583283a7fb3ff2ce"
 
 [source."SoftwareAES"]
 commit = "4a45326da5c2cd6fe6813d79ee43db20805628af"
