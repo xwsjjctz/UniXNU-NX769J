@@ -32,6 +32,7 @@ extern const uint64_t native_adreno_zap_image_size;
 #include "NativeAdrenoMemory.h"
 #include "NativeAdrenoA740HwInit.h"
 #include "GpuBridge.h"
+#include "GpuRingProbe.h"
 
 namespace nx769j_gpu {
 namespace {
@@ -505,6 +506,24 @@ commandStart(bool zap)
 		return ok;
 	}
 	progress(0xa0);
-	return zapAndSecure();
+	if (!zapAndSecure()) return false;
+	unsigned probe = 0;
+	PE_parse_boot_argn("nx769j-ring-probe", &probe, sizeof(probe));
+	if (probe != 1) return true;
+
+	// The ring has no AHB fence callback. Sample the register after the usual
+	// doorbell write and after the bounded wait, without writing WPTR again.
+	return probeRing(gRing, clock, [](uint32_t &r, uint32_t &w) {
+		ringBarrier(nullptr);
+		r = gpuRead(A740_CP_RB_RPTR);
+		w = gpuRead(A740_CP_RB_WPTR);
+	}, [](bool framed, const RingSample &s) {
+		say("probe %s kr=%x fence=%u seen=%u wait=%u current=%u pending=%u",
+		    framed ? "framed" : "plain", s.status, s.issued, s.seen, s.wait,
+		    unsigned(s.current), unsigned(s.pending));
+		say("probe %s sw=%u->%u hw=%u->%u rptr=%u fault=%x fsr=%x",
+		    framed ? "framed" : "plain", s.before, s.submitted, s.hardware,
+		    s.finalWrite, s.finalRead, gpuRead(A740_CP_HW_FAULT), fsr());
+	});
 }
 } // namespace nx769j_gpu

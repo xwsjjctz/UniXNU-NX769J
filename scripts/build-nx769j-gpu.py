@@ -298,7 +298,10 @@ def main():
     kits = UNIXNU / 'kits'
     adreno = OUT / 'adreno740'
     shutil.rmtree(adreno, ignore_errors=True)
-    shutil.copytree(UNIXNU / 'drivers/Adreno740', adreno, ignore=shutil.ignore_patterns('.git'))
+    # The iOS 16 patch series targets the pre-tracing driver API. Keep the
+    # upstream submodule intact when testing a separate compatible checkout.
+    driver = Path(os.environ.get('NX769J_ADRENO_SOURCE') or UNIXNU / 'drivers/Adreno740')
+    shutil.copytree(driver, adreno, ignore=shutil.ignore_patterns('.git'))
     for patch in sorted((DEVICE / 'patches/drivers/Adreno740').glob('*.patch')):
         subprocess.run(['patch', '-p1', '--forward', '--quiet', '-d', str(adreno), '-i', str(patch)], check=True)
     includes = [GEN, PACKAGE, platform, kits / 'AdrenoFirmware', kits / 'ArmSmmu4K', kits / 'AdrenoPM4', adreno]
