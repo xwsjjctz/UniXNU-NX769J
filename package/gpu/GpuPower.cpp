@@ -45,9 +45,11 @@ void nx769j_gpu_report(void);
 }
 #include "NativeAdrenoGmuContext.h"
 #include "GpuBridge.h"
+#include "GpuClockCheck.h"   // meizu21 Gate::IsOn: bit 31 of a vote register does not decide the clock
+#include "GpuCmdDb.h"        // meizu21 CmdDb::Find: an independent read of the ARC level tables
 
 namespace {
-constexpr unsigned kLines = 32, kWidth = 168, kMaxMode = 11;
+constexpr unsigned kLines = 48, kWidth = 168, kMaxMode = 11;
 char gLines[kLines][kWidth];
 unsigned gCount, gMode;
 unsigned gVerified;   // line index of the last mode 9 line once the GPU wrote memory; nx769j-quiet=1 prints from there
@@ -187,6 +189,7 @@ bool gmuContext()
 	    g.routes_verified, g.spans, g.mismatch);
 	line("gmu context: ttbr0 %016llx sctlr %08x s2cr %08x smr %08x cbar %08x", static_cast<unsigned long long>(g.ttbr0),
 	    g.sctlr, g.s2cr, g.smr, g.cbar);
+	line("gmu context: smr-history attach %08x vm %08x map %08x", g.smr_attach, g.smr_vm, g.smr_map);
 	return !status && g.step == NativeAdrenoGmuContext::Ready;
 }
 
@@ -209,6 +212,29 @@ volatile uint32_t *mapWords(uint64_t phys, uint64_t len, OSSharedPtr<IOMemoryMap
 	    OSNoRetain);
 	memory->release();
 	return keep ? reinterpret_cast<volatile uint32_t *>(keep->getVirtualAddress()) : nullptr;
+}
+
+// Meizu21's GpuClockCheck.h over the seven clocks this bring-up touches. One report-only row: gating a stage on the
+// stricter test would abort a cold start that works today.
+void meizuClockLine(const gpb_gmu_clocks &k, const gpb_result &r, uint32_t cx, uint32_t ahb, uint32_t smmu)
+{
+	const uint32_t value[7] = {r.cfg_ahb_after, k.memnoc, r.dvm, smmu, cx, cx, ahb};
+	char digit[8] = {0};
+	for (unsigned i = 0; i < 7; i++) {
+		digit[i] = meizu_gpu_clock_gate(i, value[i]) ? '1' : '0';
+	}
+	line("meizu clocks: %s cfg %08x memnoc %08x dvm %08x smmu %08x cx %08x ahb %08x", digit, value[0], value[1],
+	    value[2], value[3], value[6]);
+}
+
+// Meizu21's GpuCmdDb.h read of the same AOP command DB our tables came from: gfx.lvl / mx.lvl and their entry counts
+// should agree with what ShengGmuCommandDbInputs found, so a wrong vote table shows up here instead of at HFI time.
+void meizuCmdDbLine(const uint8_t *db, size_t bytes)
+{
+	MeizuArcResource gfx = {0, 0, {0}}, mx = {0, 0, {0}};
+	const int haveGfx = meizuArcResource(db, bytes, "gfx.lvl", &gfx);
+	const int haveMx = meizuArcResource(db, bytes, "mx.lvl", &mx);
+	line("cmd-db meizu: gfx %d %03x/%u mx %d %03x/%u", haveGfx, gfx.address, gfx.count, haveMx, mx.address, mx.count);
 }
 
 void clockLine(const char *tag, const gpb_gmu_clocks &k)
@@ -235,6 +261,12 @@ bool gmuPrerequisites(unsigned &parse, unsigned &build)
 		gpb_gmu_clocks after;
 		gpb_read_gmu_clocks(&gIo, &scratch, &after);
 		clockLine("clocks after", after);
+
+		uint32_t cx = ~0u, ahb = ~0u, smmu = ~0u;
+		gpb_rd(&gIo, &scratch, GPB_WIN_GPUCC, GPB_CC_CX_GDSCR, &cx);
+		gpb_rd(&gIo, &scratch, GPB_WIN_GPUCC, GPB_CC_AHB_CLK, &ahb);
+		gpb_rd(&gIo, &scratch, GPB_WIN_GPUCC, GPB_CC_SMMU_VOTE_CLK, &smmu);
+		meizuClockLine(after, scratch, cx, ahb, smmu);
 		gClocks.cx_gmu = after.cx_gmu;
 	}
 	stage(0x52);
@@ -260,6 +292,7 @@ bool gmuPrerequisites(unsigned &parse, unsigned &build)
 		}
 	}
 	line("cmd-db: version %x magic %08x parse %u build %u gmxc %u", version, magic, parse, build, gVoteInputs.gmxc_present);
+	if (db) meizuCmdDbLine(gCmdDb, kCmdDbBytes);
 	return gClockOn.step == 7 && !gClockOn.failed && parse == ShengGmuDbSuccess && build == AdrenoHfiStartupSuccess;
 }
 
